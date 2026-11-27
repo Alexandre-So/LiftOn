@@ -70,12 +70,12 @@ class _PysamShim:
     attributes the legacy `add_alignment` / `get_aligned_blocks`
     code reads: ``query_name``, ``reference_name``, ``reference_start``,
     ``query_alignment_start``, ``query_alignment_end``, ``cigar``,
-    ``is_reverse``, ``is_unmapped``."""
+    ``is_reverse``, ``is_unmapped``, ``mapping_quality``."""
 
     __slots__ = (
         "query_name", "reference_name", "reference_start",
         "query_alignment_start", "query_alignment_end",
-        "cigar", "is_reverse", "is_unmapped",
+        "cigar", "is_reverse", "is_unmapped", "mapping_quality",
     )
 
     def __init__(self, hit: MinimapHit):
@@ -88,6 +88,7 @@ class _PysamShim:
         self.cigar = cigar_str_to_pysam_tuples(hit.cigar_str)
         self.is_reverse = (int(hit.strand) == -1)
         self.is_unmapped = False
+        self.mapping_quality = getattr(hit, "mapq", None)
 
 
 def parse_alignment_from_hits(

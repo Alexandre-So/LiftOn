@@ -1,4 +1,4 @@
-from lifton.liftoff  import lift_features, liftoff_utils
+from lifton.liftoff import lift_features, liftoff_utils, locus_conflicts
 import numpy as np
 from interlap import InterLap
 
@@ -6,31 +6,85 @@ from interlap import InterLap
 def fix_incorrectly_overlapping_features(all_lifted_features, features_to_check, all_aligned_segs,
                                          unmapped_features, threshold, feature_hierarchy, feature_db,
                                          ref_parent_order, seq_id_threshold, distance_factor,
-                                         max_overlap):
+                                         max_overlap, pass_name="original"):
     features_to_remap, feature_locations = check_homologues(all_lifted_features, features_to_check,
                                                             feature_hierarchy.parents,
-                                                            ref_parent_order, max_overlap)
+                                                            ref_parent_order, max_overlap, distance_factor, pass_name, 0)
     resolve_overlapping_homologues(all_aligned_segs, all_lifted_features, features_to_remap, unmapped_features,
                                    threshold, feature_hierarchy, feature_db, ref_parent_order, seq_id_threshold,
-                                   feature_locations, distance_factor, max_overlap)
+                                   feature_locations, distance_factor, max_overlap, pass_name)
 
 
-def check_homologues(all_lifted_features, lifted_features_to_check, parent_dict, ref_parent_order, max_overlap):
+def check_homologues(all_lifted_features, lifted_features_to_check, parent_dict, ref_parent_order, max_overlap,
+                     args=None, pass_name="original", round_number=0):
     all_feature_list = liftoff_utils.get_parent_list(all_lifted_features)
     features_to_check_list = liftoff_utils.get_parent_list(lifted_features_to_check)
     target_parent_order = liftoff_utils.find_parent_order(all_feature_list)
     remap_features = set()
     feature_locations = build_interval_list(all_feature_list)
-    for feature in features_to_check_list:
+    mode = getattr(args, "overlap_resolution", "legacy")
+    pairs = [] if mode in ("report", "exonic") else None
+    def competing_features(feature):
         overlaps = liftoff_utils.find_overlaps(feature.start - 1, feature.end - 1, feature.seqid, feature.strand,
                                                feature.attributes["copy_num_ID"][0], feature_locations, parent_dict,
                                                all_lifted_features, max_overlap)
-        for overlap in overlaps:
-            if overlap[2][0] != feature.attributes["copy_num_ID"][0]:
-                feature_to_compare = overlap[2][1]
+        return (overlap[2][1] for overlap in overlaps if overlap[2][0] != feature.attributes["copy_num_ID"][0])
+
+    for feature in features_to_check_list:
+        for feature_to_compare in competing_features(feature):
+            if pairs is None:
                 compare_overlapping_feature(feature_to_compare, feature, remap_features, ref_parent_order,
                                             target_parent_order)
+            else:
+                pairs.append((feature, feature_to_compare))
+    if pairs:
+        # Remap rounds only re-evaluate a subset. An unchanged neighbor can still
+        # connect a pair to a third claimant or invalidate a flanking anchor.
+        context = []
+        if len(lifted_features_to_check) != len(all_lifted_features):
+            for f in all_feature_list:
+                if f.attributes["copy_num_ID"][0] not in lifted_features_to_check:
+                    context.extend((f, other) for other in competing_features(f))
+        _resolve_and_report(pairs, context, all_feature_list, ref_parent_order, target_parent_order,
+                            remap_features, mode, args, pass_name, round_number)
     return remap_features, feature_locations
+
+
+def _resolve_and_report(pairs, context, all_features, ref_order, target_order, remap, mode, args, pass_name, round_number):
+    """Replay the original directed comparisons; assess each unordered pair at its first encounter."""
+    from itertools import chain
+
+    neighbors = {}
+    disputed_ids = set()
+    for f, g in chain(pairs, context):
+        k, v = f.attributes["copy_num_ID"][0], g.attributes["copy_num_ID"][0]
+        neighbors.setdefault(k, set()).add(v)
+        neighbors.setdefault(v, set()).add(k)
+        disputed_ids.update((f.id, g.id))
+    neighborhood = locus_conflicts.Neighborhood(ref_order, all_features, disputed_ids)
+    rows = {}
+    for f, g in pairs:
+        k, v = f.attributes["copy_num_ID"][0], g.attributes["copy_num_ID"][0]
+        pair_key = tuple(sorted((k, v)))
+        legacy_loser = find_feature_to_remap(f, g, ref_order, target_order, remap)
+        loser = legacy_loser.attributes["copy_num_ID"][0]
+        if pair_key not in rows:
+            reason = None
+            if len(neighbors[k]) > 1 or len(neighbors[v]) > 1:
+                reason = "multiple_claimants"
+            elif is_copy(f) or is_copy(g) or k in remap or v in remap or f.score < 0 or g.score < 0:
+                reason = "copy_or_remap"
+            a, b = (f, g) if k < v else (g, f)
+            row = locus_conflicts.assess(a, b, neighborhood, v if loser == k else k, ineligible=reason)
+            row.update({"pass": pass_name, "round": round_number})
+            if mode == "exonic" and row["reason"] == "supported_extension":
+                row["winner"] = row["recommended_winner"]
+            rows[pair_key] = row
+        row = rows[pair_key]
+        if mode == "exonic" and row["reason"] == "supported_extension":
+            loser = v if row["winner"] == k else k
+        remap.add(loser)
+    locus_conflicts.append_report(getattr(args, "locus_conflict_report", None), rows.values())
 
 
 def build_interval_list(features):
@@ -137,7 +191,7 @@ def is_shorter(feature1, feature2):
 
 def resolve_overlapping_homologues(all_aligned_segs, lifted_feature_list, features_to_remap, unmapped_features,
                                    threshold, feature_hierarchy, feature_db, ref_parent_order, seq_id_threshold,
-                                   feature_locations, distance_factor, max_overlap):
+                                   feature_locations, distance_factor, max_overlap, pass_name="original"):
     iter = 0
     max_iter = 10 * len(features_to_remap)
     while len(features_to_remap) > 0:
@@ -154,7 +208,8 @@ def resolve_overlapping_homologues(all_aligned_segs, lifted_feature_list, featur
                                                                )
         features_to_remap, feature_locations = check_homologues(lifted_feature_list, features_to_check,
                                                                 feature_hierarchy.parents,
-                                                                ref_parent_order, max_overlap)
+                                                                ref_parent_order, max_overlap, distance_factor,
+                                                                pass_name, iter)
     remove_unresolved_features(features_to_remap, feature_hierarchy.parents, lifted_feature_list, unmapped_features)
     return lifted_feature_list
 

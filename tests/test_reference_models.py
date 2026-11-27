@@ -28,11 +28,13 @@ def test_sparse_segments_keep_cds_semantics_and_form_one_transcript(tmp_path, st
               row('CDS', 40, 50, 'ID=c;protein_id=p;transl_table=11' + parent, strand, phase='1')]
     ann = reference(tmp_path, lines)
     source = Path(ann.file_name).read_bytes()
-    result = normalize_sparse_coding(ann, tmp_path / 'normalized')
+    inferred = set()
+    result = normalize_sparse_coding(ann, tmp_path / 'normalized', inferred_exon_genes=inferred)
     normalized = Annotation(result['annotation'], False, False).db_connection
     mapping = json.loads(Path(result['mapping']).read_text())
     assert mapping['schema_version'] == 1 and len(mapping['models']) == 1
     model = mapping['models'][0]
+    assert inferred == {model['gene_id']}
     assert normalized[model['gene_id']].featuretype == 'gene'
     assert normalized[model['transcript_id']].attributes['Parent'] == [model['gene_id']]
     cds = list(normalized.children(model['transcript_id'], featuretype='CDS', order_by='start'))

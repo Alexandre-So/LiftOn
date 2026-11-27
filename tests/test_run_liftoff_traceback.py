@@ -31,6 +31,20 @@ def _make_recursion(*_args, **_kwargs):
     return _deep(0)
 
 
+def test_failed_dna_lift_preserves_previous_conflict_report(tmp_path):
+    stats = tmp_path / "stats"
+    stats.mkdir()
+    previous = stats / "locus_conflicts.tsv"
+    previous.write_text("previous successful DNA run\n")
+    args = SimpleNamespace(overlap_resolution="report", polish=False)
+    with patch.object(run_liftoff_module.liftoff_main, "run_all_liftoff_steps",
+                      side_effect=ValueError("injected failure")):
+        with pytest.raises(SystemExit):
+            run_liftoff_module.run_liftoff(str(tmp_path), None, args)
+    assert previous.read_text() == "previous successful DNA run\n"
+    assert (stats / "locus_conflicts.partial.tsv").read_text().startswith("pass\tround\t")
+
+
 def test_recursion_error_logs_full_traceback(tmp_path, capsys):
     args = SimpleNamespace(
         polish=False,

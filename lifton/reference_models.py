@@ -107,7 +107,7 @@ def _ambiguity(kind, logical, anchor, children, cds):
     return None
 
 
-def normalize_sparse_coding(ref_db, out_dir, strict=False, skipped=None):
+def normalize_sparse_coding(ref_db, out_dir, strict=False, skipped=None, inferred_exon_genes=None):
     """Return normalization metadata, or None when no sparse model is selected.
 
     ``strict`` mirrors ``--strict-gff``: a reference whose hierarchy does not
@@ -117,6 +117,8 @@ def normalize_sparse_coding(ref_db, out_dir, strict=False, skipped=None):
     ``(anchor_id, reason)``. Refusing it aborted the lift of every other gene
     in the file: stock NCBI GenBank yeast annotation writes each Ty gag-pol
     frameshift as two CDS rows under the gene next to an mRNA child.
+    If supplied, ``inferred_exon_genes`` records normalized gene IDs whose
+    exons were inferred entirely from CDS.
     """
     left_as_written = []
 
@@ -222,6 +224,8 @@ def normalize_sparse_coding(ref_db, out_dir, strict=False, skipped=None):
         exons = [c for c in children if c.featuretype == 'exon']
         if not exons:
             # CDS-only models have no inferred UTR; retain their exact segments.
+            if inferred_exon_genes is not None:
+                inferred_exon_genes.add(gene.id)
             for index, child in enumerate(sorted(cds, key=lambda c: (c.start, c.end, c.id)), 1):
                 exon = coreutils.clone_feature(child)
                 exon.id = allocate(f'{logical}__lifton_exon_{index}')

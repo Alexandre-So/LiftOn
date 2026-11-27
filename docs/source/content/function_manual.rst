@@ -24,7 +24,7 @@ LiftOn
       v1.0.14
 
       usage: lifton [-h] [-E] [-EL] [-c] [--no-orf-search] [-o FILE] [-u FILE] [-exclude_partial] [-mm2_options =STR] [-mp_options =STR] [-a A] [-s S] [-min_miniprot MIN_MINIPROT] [-max_miniprot MAX_MINIPROT]
-                    [-d D] [-flank F] [-V] [-D] [-t THREADS] [-m PATH] [-f TYPES] [-infer-genes] [-infer_transcripts] [-chroms TXT] [-unplaced TXT] [-copies] [-sc SC] [-overlap O] [-mismatch M] [-gap_open GO]
+                    [-d D] [-flank F] [-V] [-D] [-t THREADS] [-m PATH] [-f TYPES] [-infer-genes] [-infer_transcripts] [-chroms TXT] [-unplaced TXT] [-copies] [-sc SC] [-overlap O] [--overlap-resolution {legacy,report,exonic}] [-mismatch M] [-gap_open GO]
                     [-gap_extend GE] [-polish] [-cds] [-time] [--validate-output] [--validate-verbose] [--allow-partial-output] [--strict-completeness] [--strict-gff] [--stream] [--inmemory-liftoff]
                     [--locus-pipeline] [--no-locus-pipeline] [--parallel-lift] [--no-parallel-lift] [--step7-max-inflight N] [--step8-max-inflight N] [--evaluation-max-inflight N] [--native]
                     [--serial-aligners | --parallel-aligners] [--optimize] [--legacy-merge] [--full-dp-align] [--fast-align] [--gene-only] [--lift-gene-like] [--no-miniprot-rescue] [--miniprot-rescue]
@@ -95,6 +95,8 @@ LiftOn
         -copies               look for extra gene copies in the target genome
         -sc SC                with -copies, minimum sequence identity in exons/CDS for which a gene is considered a copy; must be greater than -s; default is 1.0
         -overlap O            maximum fraction [0.0-1.0] of overlap allowed by 2 features; by default O=0.1
+        --overlap-resolution {legacy,report,exonic}
+                              Arbitration of competing reference genes at a target locus. See below for the conflict report and experimental decisions.
         -mismatch M           mismatch penalty in exons when finding best mapping; by default M=2
         -gap_open GO          gap open penalty in exons when finding best mapping; by default GO=2
         -gap_extend GE        gap extend penalty in exons when finding best mapping; by default GE=1
@@ -230,6 +232,80 @@ LiftOn
         -flank F              amount of flanking sequence to align as a fraction [0.0-1.0] of gene length. This can improve gene alignment where gene structure differs between target and reference; by default F=0.0
 
 |
+
+Competing reference genes at one target locus
+----------------------------------------------
+
+Use the report to inspect two original genes that the DNA lift projects to an
+unexpected overlap on the same target strand. For example::
+
+    lifton -g ref.gff3 --overlap-resolution report -o run/out.gff3 target.fa ref.fa
+
+``legacy`` (default) uses the usual DNA overlap resolver. ``report`` uses the same
+placements and writes ``run/lifton_output/stats/locus_conflicts.tsv``.
+``exonic`` also applies an experimental rule to isolated pairs with support from
+both flanks. The displaced gene is considered for remapping. A header-only report
+means no pairs were encountered. With ``--intermediate-dir DIR``, the report is
+in ``DIR/stats/``. The TSV belongs to the most recent successful DNA stage
+that requested it in that directory. Use a fresh DNA lift to retain both original candidates.
+Precomputed miniprot input (``-M``) is supported.
+
+The report records one row per pair and round of the DNA resolver. Coordinates
+are 1-based and inclusive. ``legacy_winner`` gives the usual decision for that
+comparison, ``recommended_winner`` gives the experimental recommendation
+(``.`` for abstention), and ``winner`` gives the applied decision at that round.
+Subsequent remapping and the protein stages can still affect the final GFF.
+
+* **Shared sequence.** Compare identity on the target positions paired to an
+  explicit reference exon in both selected DNA alignments. Each target position
+  counts once across isoforms. The report retains raw matches, aligned lengths
+  and identity adjusted for internal exonic indels.
+* **Extension.** Count matched and paired bases in the exonic sequence supported
+  by only one candidate. Introns and positions inside an internal target gap of
+  the competing exon provide no extension credit. The rule needs at least
+  200 shared bases covering 80% of the smaller aligned model, at least 100 net
+  extra matches, and at least 95% identity in the extension. The extended
+  candidate may trail by at most 0.5 percentage points on the common region.
+  One transcript must independently meet these criteria. An internal exonic
+  indel of 30 bases or more in either model triggers abstention.
+* **Neighborhood.** The report identifies the left and right reference
+  anchors and the observed target placement for each. A supporting anchor must
+  be the adjacent independently placed gene on that side of the entire disputed
+  interval, on the same contig and in a consistent orientation. A flank whose
+  chosen DNA path contains a block with mapping quality 0 or 255 cannot confirm
+  the placement. An extension supported
+  by sequence alone can produce a recommendation. Changing the winner requires
+  flanking support for that candidate. Contradictory flanks, larger groups of
+  claimants, extra copies and insufficient evidence retain the usual decision.
+
+These thresholds are experimental. The rule addresses a collision between
+different reference genes after the DNA paths have been chosen. Selecting
+among alternative target loci for a single gene remains part of path finding.
+
+To compare tolerances on the same initial DNA placements, run the following
+from the source checkout. The command uses the reported minimum deficit
+(``min_tolerance_pp``, in percentage points) across qualifying transcripts::
+
+    python -m benchmarks.compare.locus_conflict_calibration run/lifton_output/stats/locus_conflicts.tsv
+
+The output counts initial pairs of originals, pairs with sufficient evidence for
+an automatic decision, and placements that would change at 0.25, 0.50 and 1.00
+points. To evaluate agreement, add an ``expected_winner`` column to a copy of the
+TSV, using the candidate ID supported by independent evidence or ``.`` for
+unknown. ``checked_resolved`` is the denominator for both discordance counts.
+Use different gene families for threshold selection and evaluation. Actual
+changes can cause later remapping, which requires a full ``exonic`` run.
+
+For example, in a focal transfer of the two *C. micrantha* models from
+`Liftoff issue 146 <https://github.com/agshumate/Liftoff/issues/146>`_ and
+their eight flanking genes to the full *C. medica* assembly, the short model
+matches 438 of 439 shared bases and the long model matches 436. The long
+model adds 2,469 identical bases outside the shared sequence, against 50
+for the short model. With both flanks supporting the long model, the required
+tolerance is 0.455580866 percentage points. At 0.50 points ``exonic`` retains
+the long model. Its CDS overlaps all 2,094 bases of the target annotation's
+CDS, compared with 439 for the short model. The same reference pair on
+*C. reticulata* and *C. maxima* triggers abstention.
 
 Output-changing defaults and their opt-outs
 --------------------------------------------

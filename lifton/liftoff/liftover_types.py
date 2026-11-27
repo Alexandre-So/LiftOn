@@ -33,7 +33,7 @@ def align_and_lift_features(ref_chroms, target_chroms, args, feature_hierarchy, 
                                                                   aligned_segments, unmapped_features,
                                                                   min_cov, feature_hierarchy,
                                                                   feature_db, ref_parent_order, min_seqid, args,
-                                                                   max_overlap)
+                                                                   max_overlap, pass_name=liftover_type)
 
 
 def map_unmapped_genes_agaisnt_all(unmapped_features, ref_chroms, target_chroms, lifted_features_list, feature_db,

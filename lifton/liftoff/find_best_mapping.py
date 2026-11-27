@@ -6,7 +6,7 @@ import numpy as np
 
 def find_best_mapping(alignments, query_length, parent, feature_heirarchy, previous_feature_start,
                       previous_feature_ref_start, previous_gene_seq,
-                      inter,lifted_features_list, args):
+                      inter,lifted_features_list, args, selected_path=None):
     children = feature_heirarchy.children[parent.id]
     children_coords = liftoff_utils.merge_children_intervals(children)
     node_dict, aln_graph = intialize_graph()
@@ -23,6 +23,8 @@ def find_best_mapping(alignments, query_length, parent, feature_heirarchy, previ
     if len(shortest_path_nodes) == 0:
         return {}, 0, 0
     mapped_children, alignment_coverage, seq_id = convert_all_children_coords(shortest_path_nodes, children, parent)
+    if selected_path is not None:
+        selected_path.extend(shortest_path_nodes)
     return mapped_children, alignment_coverage, seq_id
 
 

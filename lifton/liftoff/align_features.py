@@ -596,6 +596,7 @@ def get_aligned_blocks(alignment, aln_id, feature_hierarchy, search_type):
     reference_block_start, reference_block_pos = alignment.reference_start, alignment.reference_start
     query_block_start, query_block_pos = query_start, query_start
     new_blocks, mismatches = [], []
+    unsupported_cigar = False
     merged_children_coords = liftoff_utils.merge_children_intervals(children)
     # The children's positions relative to the parent depend only on the parent
     # and the strand, so compute them once per alignment rather than once per
@@ -618,6 +619,14 @@ def get_aligned_blocks(alignment, aln_id, feature_hierarchy, search_type):
             mismatches, query_block_start, reference_block_start, query_block_pos, reference_block_pos = \
                 end_block_at_gap(
                     operation, query_block_pos, reference_block_pos, length, cigar_operations)
+        elif operation not in (4, 5):  # S/H clip query ends, neither is paired evidence.
+            unsupported_cigar = True
+    if unsupported_cigar:
+        for block in new_blocks:
+            block.unknown_exon_support = True
+    if getattr(alignment, "mapping_quality", None) in (0, 255):
+        for block in new_blocks:
+            block.ambiguous_dna_anchor = True
     return new_blocks
 
 

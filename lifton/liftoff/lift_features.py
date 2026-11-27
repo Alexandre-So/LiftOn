@@ -1,9 +1,13 @@
 from lifton.liftoff  import find_best_mapping, liftoff_utils, merge_lifted_features
+from lifton.liftoff.exonic_evidence import collect_exon_evidence, index_intermediate_exons
 
 
 def lift_all_features(alns, threshold, feature_db,  feature_hierarchy,
                       unmapped_features, lifted_feature_list, seq_id_threshold, feature_locations, args,
                       ref_parent_order):
+    if getattr(args, "overlap_resolution", "legacy") != "legacy":
+        # Build once before fork so workers share the index.
+        index_intermediate_exons(feature_hierarchy)
     # v1.0.12: one forked worker per reference chromosome when enabled and no
     # overlap intervals are in play; identical output (see parallel_lift).
     from lifton.liftoff import parallel_lift
@@ -86,18 +90,13 @@ def lift_single_feature(threshold, feature_order, features_to_lift, feature_hier
     new_parent_name = aligned_feature[0].query_name
     original_parent_name = liftoff_utils.convert_id_to_original(new_parent_name)
     parent = features_to_lift[original_parent_name]
+    selected_path = [] if getattr(args, "overlap_resolution", "legacy") != "legacy" else None
     if len(aligned_feature) > 0:
-        lifted_children, alignment_coverage, seq_id = find_best_mapping.find_best_mapping(aligned_feature,
-                                                                                          parent.end - parent.start + 1,
-                                                                                          parent,
-                                                                                          feature_hierarchy,
-                                                                                          previous_feature_start,
-                                                                                          previous_feature_ref_start,
-                                                                                          previous_gene_seq,
-                                                                                          feature_locations,
-                                                                                          lifted_features_list,
-                                                                                          args)
-
+        path_arg = {} if selected_path is None else {"selected_path": selected_path}
+        lifted_children, alignment_coverage, seq_id = find_best_mapping.find_best_mapping(
+            aligned_feature, parent.end - parent.start + 1, parent, feature_hierarchy,
+            previous_feature_start, previous_feature_ref_start, previous_gene_seq,
+            feature_locations, lifted_features_list, args, **path_arg)
 
         lifted_features = merge_lifted_features.merge_lifted_features(lifted_children,
                                                                       parent,
@@ -106,8 +105,11 @@ def lift_single_feature(threshold, feature_order, features_to_lift, feature_hier
                                                                       feature_hierarchy,
                                                                       alignment_coverage, seq_id,
                                                                       seq_id_threshold)
-
-
+        if lifted_features and selected_path:
+            target = lifted_features[0]
+            target.ambiguous_dna_anchor = any(getattr(node, "ambiguous_dna_anchor", False) for node in selected_path)
+            if original_parent_name not in getattr(args, "_inferred_exon_genes", ()):
+                target.exon_evidence = collect_exon_evidence(selected_path, feature_hierarchy, parent)
 
     else:
         unmapped_features.append(parent)

@@ -393,6 +393,12 @@ def args_optional(parser):
     )
     parser.add_argument('-overlap', default=0.1, metavar='O', help="maximum fraction [0.0-1.0] of overlap allowed by 2 "
                                                                    "features; by default O=0.1", type=float)
+    parser.add_argument(
+        '--overlap-resolution', choices=('legacy', 'report', 'exonic'), default='legacy',
+        help='Resolve competing reference genes at one target locus. report writes '
+             'stats/locus_conflicts.tsv using the usual placements; experimental exonic '
+             'also applies recommendations supported by both flanking genes. Requires a fresh DNA lift.',
+    )
     parser.add_argument('-mismatch', default=2, metavar='M', help="mismatch penalty in exons when finding best "
                                                                   "mapping; by default M=2", type=int)
     parser.add_argument('-gap_open', default=2, metavar='GO', help="gap open penalty in exons when finding best "
@@ -845,6 +851,9 @@ def parse_args(arglist):
                   else ["lifton", *list(arglist)])
     if args.evaluation_liftoff_chm13:
         args.evaluation = True
+    if args.overlap_resolution != 'legacy' and (args.liftoff or args.evaluation):
+        parser.error('--overlap-resolution report/exonic requires a fresh DNA lift. '
+                     'Run without -L/--liftoff and without evaluation mode to score both original candidates.')
     if '-a' not in args.mm2_options:
         args.mm2_options += ' -a'
     if '--eqx' not in args.mm2_options:
@@ -1193,10 +1202,15 @@ def run_all_lifton_steps(args):
         _check_reference_findings(args, list(converted_scan.ncbi_findings), stats_dir)
     from lifton import reference_models
     left_as_written = []
+    inferred_exon_genes = None
+    if getattr(args, "overlap_resolution", "legacy") != "legacy":
+        inferred_exon_genes = set()
+        args._inferred_exon_genes = inferred_exon_genes
     normalization = reference_models.normalize_sparse_coding(
         ref_db, os.path.join(intermediate_dir, "reference_models"),
         strict=bool(getattr(args, "strict_gff", False)),
         skipped=left_as_written,
+        inferred_exon_genes=inferred_exon_genes,
     )
     if left_as_written:
         manifest.record_count("reference_models_left_as_written", len(left_as_written))

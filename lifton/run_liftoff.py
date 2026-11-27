@@ -1,5 +1,6 @@
 import subprocess
 import os, copy, sys
+from contextlib import nullcontext
 import gffutils  # noqa: F401  (kept: part of this module's public surface)
 from lifton import drop_ledger, align, coreutils, lifton_class, logger, lifton_utils, protein_maximization, run_miniprot
 from lifton.exceptions import LiftOnAlignmentError, LiftOnInputError
@@ -84,6 +85,14 @@ def run_liftoff(output_dir, ref_db, args):
     liftoff_annotation = liftoff_outdir + "liftoff.gff3"
     liftoff_args.output = liftoff_annotation
     liftoff_args.u = liftoff_outdir + "unmapped_features.txt"
+    report = nullcontext()
+    if getattr(args, "overlap_resolution", "legacy") != "legacy":
+        from lifton.liftoff.locus_conflicts import initialize_report
+        from lifton.output_transaction import OutputTransaction
+        liftoff_args._inferred_exon_genes = getattr(args, "_inferred_exon_genes", ())
+        stats_dir = os.path.join(output_dir, "stats")
+        os.makedirs(stats_dir, exist_ok=True)
+        report = OutputTransaction(os.path.join(stats_dir, "locus_conflicts.tsv"))
 
     inmemory = bool(getattr(args, "inmemory_liftoff", False))
     # Phase 16 Tier 3: raise the recursion limit before delegating to
@@ -99,15 +108,19 @@ def run_liftoff(output_dir, ref_db, args):
     _orig_recursion_limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(_orig_recursion_limit, 10000))
     try:
-        if inmemory:
-            from lifton.liftoff import inmemory_emitter
-            lifted_feature_list, feature_db, _ref_parent_order, _unmapped = \
-                liftoff_main.run_all_liftoff_steps_inmemory(liftoff_args, ref_db)
-            gff_bytes = inmemory_emitter.lifted_features_to_gff3_bytes(
-                lifted_feature_list, liftoff_args, feature_db,
-            )
-        else:
-            liftoff_main.run_all_liftoff_steps(liftoff_args, ref_db)
+        with report as staged_report:
+            if staged_report is not None:
+                liftoff_args.locus_conflict_report = staged_report.name
+                initialize_report(staged_report.name)
+            if inmemory:
+                from lifton.liftoff import inmemory_emitter
+                lifted_feature_list, feature_db, _ref_parent_order, _unmapped = \
+                    liftoff_main.run_all_liftoff_steps_inmemory(liftoff_args, ref_db)
+                gff_bytes = inmemory_emitter.lifted_features_to_gff3_bytes(
+                    lifted_feature_list, liftoff_args, feature_db,
+                )
+            else:
+                liftoff_main.run_all_liftoff_steps(liftoff_args, ref_db)
     except LiftOnAlignmentError as e:
         logger.log_error(f"Liftoff alignment failed: {e}")
         logger.log_error("LiftOn cannot proceed without a valid Liftoff baseline annotation.")
